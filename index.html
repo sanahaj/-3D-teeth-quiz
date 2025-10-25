@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="ar">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>موقع أسنان ثلاثي الأبعاد - Quiz</title>
+<style>
+  body { margin:0; font-family: Tahoma, Arial, sans-serif; direction: rtl; }
+  #app { display: flex; height: 100vh; }
+  #viewer { flex: 1; background: #e9eef5; position: relative; }
+  #panel { width: 360px; background: #fff; border-left: 1px solid #ddd; padding: 16px; box-sizing: border-box; overflow:auto; }
+  h1 { font-size: 18px; margin:0 0 12px 0; }
+  .info { margin-bottom: 12px; }
+  .tooth-list { max-height: 220px; overflow:auto; border:1px solid #f0f0f0; padding:8px; }
+  .tooth-item { padding:6px; border-bottom:1px dashed #eee; cursor:pointer; }
+  .tooth-item:hover { background:#fafafa; }
+  #quizControls { margin-top:12px; }
+  input[type="text"] { width:100%; padding:8px; box-sizing:border-box; margin-top:6px; font-size:16px; }
+  button { padding:8px 12px; margin-top:8px; cursor:pointer; }
+  #message { margin-top:8px; font-weight:bold; min-height:24px; }
+  #legend { font-size:13px; color:#555; margin-top:8px; }
+  canvas { display:block; }
+  footer { font-size:12px; color:#666; margin-top:12px; }
+  .small { font-size:13px; color:#444; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="viewer"></div>
+  <div id="panel">
+    <h1>موقع أسنان ثلاثي الأبعاد — علّم نفسك ترقيم الأسنان (FDI)</h1>
+    <div class="info small">اضغط على أي سن في المشهد لاختيارها — سيتظهر اسم السن ورقمه. استخدم زر "ابدأ الاختبار" لتجربة الكويز.</div>
+
+    <div class="small"><strong>السن المحدد:</strong></div>
+    <div id="selectedInfo" class="small">لا شيء.</div>
+
+    <div style="margin-top:10px;">
+      <strong>قائمة الأسنان (الاسم — الترميز FDI)</strong>
+      <div class="tooth-list" id="toothList"></div>
+    </div>
+
+    <div id="quizControls">
+      <strong>الكويز</strong>
+      <div class="small">اضغط «ابدأ الاختبار» ليتم تمييز سن عشوائي. اكتب الرقم (مثلاً 21) واضغط تحقق.</div>
+      <button id="startQuiz">ابدأ الاختبار</button>
+      <button id="nextQuiz" disabled>اختيار سن عشوائي آخر</button>
+      <input type="text" id="answerInput" placeholder="اكتب رقم السن (FDI) هنا — مثال: 21" />
+      <button id="checkAnswer">تحقق</button>
+      <div id="message"></div>
+    </div>
+
+    <div id="legend"><strong>ملاحظة:</strong> يستخدم الموقع نظام FDI للترقيم: الزوج الأول من الأرقام يدل على الفك والربع، والرقم الثاني يدل على نوع السن (مثال: 21 = الفك العلوي الأيسر، القاطع المركزي).</div>
+
+    <footer>صنع لأغراض تعليم طلاب طب الأسنان — نموذج تفاعلي مبسط.</footer>
+  </div>
+</div>
+
+<script type="module">
+// Imports from CDN (Three.js + OrbitControls)
+import * as THREE from 'https://unpkg.com/three@0.154.0/build/three.module.js';
+import { OrbitControls } from 'https://unpkg.com/three@0.154.0/examples/jsm/controls/OrbitControls.js';
+
+const viewer = document.getElementById('viewer');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xe9eef5);
+
+const camera = new THREE.PerspectiveCamera(45, viewer.clientWidth/viewer.clientHeight, 0.1, 1000);
+camera.position.set(0, 60, 120);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(viewer.clientWidth, viewer.clientHeight);
+viewer.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 10, 0);
+controls.update();
+
+window.addEventListener('resize', ()=> {
+  camera.aspect = viewer.clientWidth / viewer.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(viewer.clientWidth, viewer.clientHeight);
+});
+
+// lights
+const amb = new THREE.AmbientLight(0xffffff, 0.75);
+scene.add(amb);
+const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+dir.position.set(50,100,50);
+scene.add(dir);
+
+// Ground plane (subtle)
+const plane = new THREE.Mesh(new THREE.PlaneGeometry(400,200), new THREE.MeshPhongMaterial({color:0xffffff}));
+plane.rotation.x = -Math.PI/2;
+plane.position.y = -1;
+plane.receiveShadow = true;
+scene.add(plane);
+
+// Tooth naming and FDI numbers (permanent dentition)
+const toothTemplate = [
+  {fdiles: ['18','17','16','15','14','13','12','11'], side:'upper-right'},
+  {fdiles: ['21','22','23','24','25','26','27','28'], side:'upper-left'},
+  {fdiles: ['38','37','36','35','34','33','32','31'], side:'lower-left'},
+  {fdiles: ['41','42','43','44','45','46','47','48'], side:'lower-right'}
+];
+
+// Names by position in quadrant (1=central incisor, 2=lateral, 3=canine, 4=1st premolar, 5=2nd premolar, 6=1st molar, 7=2nd molar, 8=3rd molar)
+const namesByPos = {
+  1: 'Central incisor (قاطع مركزي)',
+  2: 'Lateral incisor (قاطع جانبي)',
+  3: 'Canine (ناب)',
+  4: 'First premolar (ضرس أمامي أول)',
+  5: 'Second premolar (ضرس أمامي ثانٍ)',
+  6: 'First molar (ضرس أول)',
+  7: 'Second molar (ضرس ثاني)',
+  8: 'Third molar / Wisdom (ضرس العقل)'
+};
+
+// Build 32 simplified tooth meshes arranged in an arch
+const teeth = []; // {fdinumber, name, mesh, posIndex}
+const archRadius = 60;
+const upperY = 8;
+const lowerY = -12;
+
+// We'll place upper teeth on an arc (left-right), and lower teeth on a smaller arc below.
+function makeToothMesh(color=0xffffff) {
+  // simplified tooth shaped by combining sphere and cone (very stylized)
+  const group = new THREE.Group();
+  const crown = new THREE.Mesh(new THREE.SphereGeometry(3.2,24,18), new THREE.MeshPhongMaterial({color}));
+  crown.scale.set(1,0.9,1.2);
+  crown.position.y = 0;
+  group.add(crown);
+  const root = new THREE.Mesh(new THREE.ConeGeometry(1.1,4,16), new THREE.MeshPhongMaterial({color}));
+  root.position.y = -3.2;
+  root.rotation.x = Math.PI;
+  root.scale.set(1,1.2,1);
+  group.add(root);
+  return group;
+}
+
+// Helper to create tooth and place it
+function addTooth(fdi, name, pos) {
+  const mesh = makeToothMesh(0xffffff);
+  mesh.userData = {fdi, name};
+  mesh.traverse((c)=>{ if (c.isMesh) c.castShadow = true; });
+  scene.add(mesh);
+  teeth.push({fdi, name, mesh, posIndex: pos});
+}
+
+// Create positions: We'll place teeth in an order to match visual arch roughly
+// Upper right (18->11) left to right on top arc from far right to midline
+const upperPositions = [];
+for (let i=0;i<8;i++){
+  const t = i/7;
+  const angle = THREE.MathUtils.lerp(-0.35, 0, t); // radians
+  const x = Math.sin(angle)*archRadius;
+  const z = -Math.cos(angle)*archRadius*0.6;
+  upperPositions.push({x,z,y:upperY});
+}
+// Upper left (21->28) midline to far left
+const upperLeftPositions = [];
+for (let i=0;i<8;i++){
+  const t = i/7;
+  const angle = THREE.MathUtils.lerp(0, 0.35, t);
+  const x = Math.sin(angle)*archRadius;
+  const z = -Math.cos(angle)*archRadius*0.6;
+  upperLeftPositions.push({x,z,y:upperY});
+}
+
+// Lower left (38->31) midline to far left but smaller radius and lower y
+const lowerLeftPositions = [];
+for (let i=0;i<8;i++){
+  const t = i/7;
+  const angle = THREE.MathUtils.lerp(0, 0.35, t);
+  const x = Math.sin(angle)*archRadius*0.86;
+  const z = Math.cos(angle)*archRadius*0.45;
+  lowerLeftPositions.push({x,z,y:lowerY});
+}
+// Lower right (41->48) midline to far right
+const lowerRightPositions = [];
+for (let i=0;i<8;i++){
+  const t = i/7;
+  const angle = THREE.MathUtils.lerp(0, -0.35, t);
+  const x = Math.sin(angle)*archRadius*0.86;
+  const z = Math.cos(angle)*archRadius*0.45;
+  lowerRightPositions.push({x,z,y:lowerY});
+}
+
+// Fill teeth using toothTemplate arrays and positions
+let idxPos = 0;
+const allFDI = [
+  '18','17','16','15','14','13','12','11',
+  '21','22','23','24','25','26','27','28',
+  '38','37','36','35','34','33','32','31',
+  '41','42','43','44','45','46','47','48'
+];
+const positions = [...upperPositions, ...upperLeftPositions, ...lowerLeftPositions, ...lowerRightPositions];
+
+for (let i=0;i<allFDI.length;i++){
+  const fdi = allFDI[i];
+  // position in quadrant (1..8)
+  let posInQuad = ((i%8) + 1);
+  const name = namesByPos[posInQuad];
+  addTooth(fdi, name, i);
+  const p = positions[i];
+  const mesh = teeth[teeth.length-1].mesh;
+  mesh.position.set(p.x, p.y, p.z);
+  mesh.rotation.y = (Math.random()-0.5)*0.2;
+  mesh.scale.setScalar(1.0 - Math.abs(p.z)/400);
+}
+
+// Raycaster for clicks
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+let selected = null;
+const originalMat = new Map();
+
+function onPointerDown(event){
+  const rect = renderer.domElement.getBoundingClientRect();
+  mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  const intersects = raycaster.intersectObjects(scene.children, true);
+  if (intersects.length>0){
+    // find parent group with userData
+    let obj = intersects[0].object;
+    while (obj && !obj.userData?.fdi) obj = obj.parent;
+    if (obj && obj.userData?.fdi) {
+      selectTooth(obj.userData.fdi);
+    }
+  }
+}
+renderer.domElement.addEventListener('pointerdown', onPointerDown);
+
+function selectTooth(fdi){
+  // reset previous highlight
+  if (selected) {
+    selected.traverse(c => { if (c.isMesh) c.material.emissive?.setHex(0x000000); });
+  }
+  const t = teeth.find(x=>x.fdi===fdi);
+  if (!t) return;
+  selected = t.mesh;
+  selected.traverse(c => { if (c.isMesh) c.material.emissive = new THREE.Color(0x222222); c.material.emissiveIntensity = 0.2; });
+  document.getElementById('selectedInfo').innerText = `${t.name} — الرقم FDI: ${t.fdi}`;
+}
+
+// Build tooth list UI
+const toothList = document.getElementById('toothList');
+teeth.forEach(t => {
+  const div = document.createElement('div');
+  div.className = 'tooth-item';
+  div.innerText = `${t.name} — ${t.fdi}`;
+  div.onclick = ()=> {
+    // animate camera to tooth
+    const targetPos = new THREE.Vector3().copy(t.mesh.position);
+    gsnapCamera(targetPos);
+    selectTooth(t.fdi);
+  };
+  toothList.appendChild(div);
+});
+
+// simple camera animation helper (tween)
+function gsnapCamera(targetPos){
+  // move camera to a point offset from the tooth
+  const dest = new THREE.Vector3(targetPos.x, targetPos.y+12, targetPos.z+22);
+  // instant change for simplicity
+  camera.position.copy(dest);
+  controls.target.copy(targetPos);
+  controls.update();
+}
+
+// Quiz logic
+let quizActive = false;
+let currentQuizTooth = null;
+const startBtn = document.getElementById('startQuiz');
+const nextBtn = document.getElementById('nextQuiz');
+const checkBtn = document.getElementById('checkAnswer');
+const answerInput = document.getElementById('answerInput');
+const message = document.getElementById('message');
+
+function highlightToothForQuiz(fdi){
+  // reset highlights
+  teeth.forEach(t => t.mesh.traverse(c => { if (c.isMesh) c.material.color.setHex(0xffffff); }));
+  const t = teeth.find(x=>x.fdi===fdi);
+  if (!t) return;
+  t.mesh.traverse(c => { if (c.isMesh) c.material.color.setHex(0xffee88); });
+  const p = t.mesh.position;
+  gsnapCamera(p);
+  currentQuizTooth = t;
+}
+
+function pickRandomTooth(){
+  const idx = Math.floor(Math.random()*teeth.length);
+  return teeth[idx].fdi;
+}
+
+startBtn.addEventListener('click', ()=> {
+  quizActive = true;
+  startBtn.disabled = true;
+  nextBtn.disabled = false;
+  const f = pickRandomTooth();
+  highlightToothForQuiz(f);
+  message.innerText = 'تم تمييز سن عشوائي. اكتب رقمه ثم اضغط تحقق.';
+  answerInput.value = '';
+  answerInput.focus();
+});
+
+nextBtn.addEventListener('click', ()=> {
+  const f = pickRandomTooth();
+  highlightToothForQuiz(f);
+  message.innerText = 'سن جديد مُختار. اكتب رقمه ثم تحقق.';
+  answerInput.value = '';
+  answerInput.focus();
+});
+
+checkBtn.addEventListener('click', ()=> {
+  const ans = answerInput.value.trim();
+  if (!currentQuizTooth) { message.innerText = 'لم يتم تحديد سن للكويز بعد.'; return; }
+  if (ans === currentQuizTooth.fdi) {
+    message.innerText = 'إجابة صحيحة 🎉 — ' + currentQuizTooth.fdi + ' هو ' + currentQuizTooth.name;
+    // green flash
+    currentQuizTooth.mesh.traverse(c => { if (c.isMesh) c.material.color.setHex(0x88ff88); });
+  } else {
+    message.innerText = 'إجابة خاطئة — الإجابة الصحيحة: ' + currentQuizTooth.fdi;
+    currentQuizTooth.mesh.traverse(c => { if (c.isMesh) c.material.color.setHex(0xff8888); });
+  }
+});
+
+// animation loop
+function animate(){
+  requestAnimationFrame(animate);
+  renderer.render(scene, camera);
+}
+animate();
+
+</script>
+</body>
+</html>
